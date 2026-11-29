@@ -47,7 +47,7 @@ class NookApplication : Application() {
         memory = CategoryMemory(db, System::currentTimeMillis)
         engine = SyncEngine(db, transport, tokens::get, settings::projectNames, System::currentTimeMillis, memory)
         session = Session(tokens, settings, db, engine)
-        widgetActions = WidgetActions(engine)
+        widgetActions = WidgetActions(engine, scope = scope) { refreshWidgets(this) }
         signedIn.value = tokens.get() != null
         // The home-screen widget follows every sync, and offline changes too.
         engine.onStillPending = { FlushWorker.schedule(this); scope.launch { refreshWidgets(this@NookApplication) } }

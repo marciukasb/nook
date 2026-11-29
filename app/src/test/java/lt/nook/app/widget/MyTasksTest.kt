@@ -108,11 +108,32 @@ class MyTasksTest {
         var now = 0L
         val id = fake.item(fake.tasks, "Call plumber", responsible = fake.me)
         engine.flush()
-        val w = WidgetActions(engine) { now }
+        val w = WidgetActions(engine, { now })
         w.tick(id)
-        now += 11 * 60_000
+        now += 9_000
+        assertTrue(w.canUndo())
+        now += 2_000                                           // 10 seconds, no longer (owner, 2026-11-29)
         assertFalse(w.canUndo())
         assertFalse(w.undo())
+    }
+
+    @Test fun undoLine_goesBySelfAfter10s_andTheWidgetIsRedrawn() = runTest {
+        val a = fake.item(fake.tasks, "Call plumber", responsible = fake.me)
+        val b = fake.item(fake.tasks, "Fix shelf", responsible = fake.me)
+        engine.flush()
+        var redrawn = 0
+        // The timer gets its own clock: the database's real threads must not move it.
+        val timer = kotlinx.coroutines.test.TestScope()
+        val w = WidgetActions(engine, { timer.testScheduler.currentTime }, timer) { redrawn++ }
+        w.tick(a)
+        timer.testScheduler.advanceTimeBy(6_000); timer.testScheduler.runCurrent()
+        w.tick(b)                                              // a new tick: a new 10 seconds
+        timer.testScheduler.advanceTimeBy(6_000); timer.testScheduler.runCurrent()
+        assertEquals("Done: Fix shelf", w.undoLabel.value)
+        assertEquals(0, redrawn)
+        timer.testScheduler.advanceTimeBy(4_100); timer.testScheduler.runCurrent()
+        assertNull(w.undoLabel.value)
+        assertEquals(1, redrawn)
     }
 
     @Test fun achieveFromWidget_undoRestores() = runTest {
