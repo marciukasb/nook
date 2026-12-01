@@ -92,7 +92,7 @@ class MainActivity : ComponentActivity() {
                             app.widgetActions.clear(); app.session.signOut(); signedIn = false
                             app.signedIn.value = false; refreshWidgets(app)
                         } },
-                        openRequest = request, onRequestHandled = { request = null },
+                        openRequest = request, onRequestHandled = { request = null }, filters = app.filters,
                         updateBanner = {
                             update?.let { r ->
                                 UpdateBanner(r,

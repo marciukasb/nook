@@ -70,6 +70,9 @@ import lt.nook.app.core.ItemV
 import lt.nook.app.core.group
 import lt.nook.app.data.CategoryMemory
 import lt.nook.app.data.Kind
+import lt.nook.app.data.Filters
+import lt.nook.app.data.MemoryFilters
+import lt.nook.app.core.forPerson
 import lt.nook.app.sync.Status
 import lt.nook.app.sync.SyncEngine
 import lt.nook.app.sync.TickResult
@@ -99,6 +102,7 @@ fun NookApp(
     updateBanner: @Composable () -> Unit = {},
     openRequest: lt.nook.app.OpenRequest? = null,
     onRequestHandled: () -> Unit = {},
+    filters: Filters = MemoryFilters(),
 ) {
     var tab by rememberSaveable { mutableStateOf(Kind.GROCERIES) }
     var adding by rememberSaveable { mutableStateOf(false) }
@@ -217,8 +221,8 @@ fun NookApp(
                     onAchieve = { i -> tickResult(i) { engine.achieve(i.id, LocalDate.now(), sync = false) } },
                     onTick = { onTick(it) },
                     onReopen = { i -> scope.launch { engine.reopen(i.id, sync = false); sync() } },
-                    onOpen = { detail = it.id }, onLongPress = { moving = it })
-                else ListContent(engine, tab, onTick = { onTick(it) }, onLongPress = { moving = it })
+                    onOpen = { detail = it.id }, onLongPress = { moving = it }, filters = filters)
+                else ListContent(engine, tab, filters, onTick = { onTick(it) }, onLongPress = { moving = it })
             }
         }
     }
@@ -268,29 +272,30 @@ private fun StatusLine(status: Status, pending: Int, onSettings: () -> Unit) {
 @OptIn(ExperimentalFoundationApi::class)
 private fun Modifier.combinedClickableCompat(onClick: () -> Unit) = this.combinedClickable(onClick = onClick)
 
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun ListContent(engine: SyncEngine, kind: Kind, onTick: (ItemV) -> Unit, onLongPress: (ItemV) -> Unit) {
+private fun ListContent(engine: SyncEngine, kind: Kind, filters: Filters, onTick: (ItemV) -> Unit, onLongPress: (ItemV) -> Unit) {
     val items by remember(kind) { engine.items(kind) }.collectAsState(initial = null)
     val sections by remember(kind) { engine.sections(kind) }.collectAsState(initial = emptyList())
+    val who = rememberWho(engine, kind, filters)
     val list = items ?: return
-    val groups: List<Group> = remember(list, sections) { group(list, sections) }
-    if (groups.isEmpty()) {
-        LazyColumn(Modifier.fillMaxSize()) {
-            item { Text("Nothing here — tap + to add", Modifier.padding(24.dp), color = MaterialTheme.colorScheme.onSurfaceVariant) }
-        }
-        return
-    }
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 96.dp)) {
-        groups.forEach { g ->
-            if (g.title.isNotEmpty()) item(key = "h_" + (g.sectionId ?: "other")) {
-                SectionTitle(g.title)
+    val filtered = if (kind == Kind.TASKS) forPerson(list, who.name) else list
+    val groups: List<Group> = remember(filtered, sections) { group(filtered, sections) }
+    Column(Modifier.fillMaxSize()) {
+        if (kind == Kind.TASKS) PersonChips(who)
+        LazyColumn(Modifier.weight(1f).fillMaxWidth(), contentPadding = PaddingValues(bottom = 96.dp)) {
+            if (groups.isEmpty()) item(key = "none") {
+                Text("Nothing here — tap + to add", Modifier.padding(24.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            items(g.rows, key = { it.item.id }) { row ->
-                val i = row.item
-                ItemLine(i, row.depth, "Tick ${i.content}",
-                    lines = if (kind == Kind.TASKS) listOf(listOfNotNull(i.assignee ?: "Anyone", dueText(i.due)).joinToString(" · ")) else emptyList(),
-                    onTick = onTick, onOpen = onTick, onLongPress = onLongPress)
+            groups.forEach { g ->
+                if (g.title.isNotEmpty()) item(key = "h_" + (g.sectionId ?: "other")) {
+                    SectionTitle(g.title)
+                }
+                items(g.rows, key = { it.item.id }) { row ->
+                    val i = row.item
+                    ItemLine(i, row.depth, "Tick ${i.content}",
+                        lines = if (kind == Kind.TASKS) listOf(listOfNotNull(i.assignee ?: "Anyone", dueText(i.due)).joinToString(" · ")) else emptyList(),
+                        onTick = onTick, onOpen = onTick, onLongPress = onLongPress)
+                }
             }
         }
     }

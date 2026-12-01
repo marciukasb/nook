@@ -28,6 +28,8 @@ class NookApplication : Application() {
     lateinit var db: NookDb
     lateinit var tokens: TokenStore
     lateinit var settings: Settings
+    /** Whose items Tasks and Achievements show (remembered). */
+    lateinit var filters: lt.nook.app.data.Filters
     lateinit var transport: Transport
     lateinit var memory: CategoryMemory
     lateinit var engine: SyncEngine
@@ -43,6 +45,7 @@ class NookApplication : Application() {
         db = Room.databaseBuilder(this, NookDb::class.java, "nook.db").addMigrations(MIGRATION_1_2).build()
         tokens = KeystoreTokenStore(getSharedPreferences("auth", Context.MODE_PRIVATE))
         settings = Settings(getSharedPreferences("settings", Context.MODE_PRIVATE))
+        filters = lt.nook.app.data.PrefsFilters(getSharedPreferences("filters", Context.MODE_PRIVATE))
         transport = HttpTransport()
         memory = CategoryMemory(db, System::currentTimeMillis)
         engine = SyncEngine(db, transport, tokens::get, settings::projectNames, System::currentTimeMillis, memory)

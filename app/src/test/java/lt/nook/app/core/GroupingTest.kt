@@ -32,4 +32,19 @@ class GroupingTest {
         assertEquals(listOf(""), group(listOf(i("a", null, 1)), emptyList()).map { it.title })
 
     @Test fun nothingIsNoGroups() = assertEquals(emptyList<Group>(), group(emptyList(), listOf(dairy)))
+
+    // ---- whose items (person filter) ----
+    private fun a(id: String, who: String?, parent: String? = null) = ItemV(id, id, null, parent, 1, who, null, false)
+    private val mixed = listOf(a("ann1", "Ann"), a("ben1", "Ben"), a("free", null), a("benSub", "Ben", "ann1"),
+        a("annSub", "Ann", "ben1"), a("deep", "Ann", "annSub"), a("orphan", "Ann", "closed"), a("ben2", "Ben"))
+
+    @Test fun allShowsEverything() = assertEquals(mixed, forPerson(mixed, null))
+
+    @Test fun personKeepsOwnAndUnassigned_parentsForContext() = assertEquals(
+        listOf("ann1", "ben1", "free", "annSub", "deep", "orphan"),
+        forPerson(mixed, "Ann").map { it.id })
+
+    @Test fun unassignedSubItemKeepsOthersParent() = assertEquals(
+        listOf("ben1", "sub"),
+        forPerson(listOf(a("ben1", "Ben"), a("sub", null, "ben1"), a("ben2", "Ben")), "Ann").map { it.id })
 }
