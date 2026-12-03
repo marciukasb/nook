@@ -220,4 +220,34 @@ class SyncEngineTest {
         assertEquals(listOf("Milk"), e.names())
         assertEquals(a, e.items(Kind.GROCERIES).first().single().sectionId)
     }
+
+    // ---- reordering (hold and drag) ----
+    @Test fun reorder_movesLocallyAtOnce_thenInTodoist() = runTest {
+        val dairy = fake.section(fake.groceries, "Dairy")
+        val milk = fake.item(fake.groceries, "Milk", dairy)
+        fake.item(fake.groceries, "Butter", dairy)
+        val eggs = fake.item(fake.groceries, "Eggs", dairy)
+        fake.item(fake.groceries, "Bread")                       // another section: untouched
+        val e = engine(); e.flush()
+        fake.failNext(SyncError.Offline())
+        e.reorder(eggs, milk)                                     // Eggs right after Milk
+        assertEquals(listOf("Milk", "Eggs", "Butter", "Bread"), e.items(Kind.GROCERIES).first().sortedBy { it.order }
+            .let { l -> l.filter { it.sectionId == dairy } + l.filter { it.sectionId != dairy } }.map { it.content })
+        e.flush(force = true)
+        assertEquals(listOf("Milk", "Eggs", "Butter"),
+            fake.open(fake.groceries).filter { it.sectionId == dairy }.sortedBy { it.childOrder }.map { it.content })
+        assertEquals(0, e.state.value.pending)
+    }
+
+    @Test fun reorder_toTheTop_andAnItemAddedOffline() = runTest {
+        val milk = fake.item(fake.groceries, "Milk")
+        val e = engine(); e.flush()
+        fake.failNext(SyncError.Offline())
+        val temp = e.add(Kind.GROCERIES, "Eggs", null, null)!!
+        e.reorder(temp, null)                                     // not in Todoist yet: its temp id is sent along
+        e.flush(force = true)
+        assertEquals(listOf("Eggs", "Milk"), fake.open(fake.groceries).sortedBy { it.childOrder }.map { it.content })
+        assertEquals(listOf("Eggs", "Milk"), e.items(Kind.GROCERIES).first().sortedBy { it.order }.map { it.content })
+        assertEquals(milk, e.items(Kind.GROCERIES).first().sortedBy { it.order }.last().id)
+    }
 }

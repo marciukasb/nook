@@ -137,16 +137,26 @@ fun moveItem(id: String, sectionId: String?, projectId: String) = Command(
     "item_move", newId(), null,
     buildJsonObject { put("id", id); if (sectionId != null) put("section_id", sectionId) else put("project_id", projectId) })
 
+/** The new order of sibling items (hold and drag): each id with its child_order, 1..n. */
+fun reorderItems(ids: List<String>) = Command("item_reorder", newId(), null, buildJsonObject {
+    put("items", kotlinx.serialization.json.buildJsonArray {
+        ids.forEachIndexed { i, id -> add(buildJsonObject { put("id", id); put("child_order", i + 1) }) }
+    })
+})
+
 fun addSection(name: String, projectId: String) = Command(
     "section_add", newId(), newId(), buildJsonObject { put("name", name); put("project_id", projectId) })
 
 /** Returns a copy of the command with temp ids in its args replaced by real ids. */
 fun Command.mapIds(mapping: Map<String, String>): Command {
     if (mapping.isEmpty()) return this
-    val a = JsonObject(args.mapValues { (_, v) ->
-        if (v is JsonPrimitive && v.isString && v.content in mapping) JsonPrimitive(mapping.getValue(v.content)) else v
-    })
-    return copy(args = a)
+    fun map(v: kotlinx.serialization.json.JsonElement): kotlinx.serialization.json.JsonElement = when {
+        v is JsonPrimitive && v.isString && v.content in mapping -> JsonPrimitive(mapping.getValue(v.content))
+        v is JsonObject -> JsonObject(v.mapValues { (_, x) -> map(x) })          // item_reorder's {"id": …} entries
+        v is kotlinx.serialization.json.JsonArray -> kotlinx.serialization.json.JsonArray(v.map(::map))
+        else -> v
+    }
+    return copy(args = JsonObject(args.mapValues { (_, v) -> map(v) }))
 }
 
 fun Command.arg(name: String): String? = args[name]?.jsonPrimitive?.content

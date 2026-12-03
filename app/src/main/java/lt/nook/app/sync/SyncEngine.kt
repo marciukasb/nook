@@ -267,6 +267,26 @@ class SyncEngine(
         after(sync)
     }
 
+    /** Hold and drag: puts the item right after [afterId0] (null = first) among its siblings (same parent and section),
+     *  here at once and in Todoist with one item_reorder of all of them. */
+    suspend fun reorder(id0: String, afterId0: String?, sync: Boolean = true) {
+        val id = resolve(id0)
+        val after = afterId0?.let { resolve(it) }
+        val item = dao.item(id) ?: return
+        stateLock.withLock {
+            db.withTransaction {
+                val siblings = dao.itemsOf(item.projectId).filter { !it.hidden && it.parentId == item.parentId && it.sectionId == item.sectionId }
+                    .sortedBy { it.order }
+                val ids = lt.nook.app.core.placeAfter(siblings.map { it.id }, id, after)
+                if (ids == siblings.map { it.id }) return@withTransaction
+                val byId = siblings.associateBy { it.id }
+                dao.upsertItems(ids.mapIndexed { i, x -> byId.getValue(x).copy(order = i + 1) })
+                queue(reorderItems(ids), id, item.content)
+            }
+        }
+        after(sync)
+    }
+
     /**
      * Achieved: moves the item to the Done section (made if there is none) and adds the date to its description; it is
      * never completed. Repeating items and sub-items are ticked like any task.
@@ -502,6 +522,7 @@ class SyncEngine(
             "item_move", "item_update" -> when {
                 r.message.contains("item not found", ignoreCase = true) -> "$name was already removed"
                 c.type == "item_move" -> "Couldn't move $name"
+                c.type == "item_reorder" -> "Couldn't reorder $name"
                 else -> "Couldn't save the description of $name"
             }
             else -> "$name was already removed"

@@ -1,5 +1,7 @@
 package lt.nook.app.sync
 
+import kotlinx.serialization.json.jsonPrimitive
+
 import java.time.Instant
 import java.time.LocalDate
 
@@ -131,6 +133,14 @@ class FakeTodoist : Transport {
                 val sec = c.arg("section_id")
                 if (sec != null && sections[sec]?.first?.isDeleted != false) return "Section not found"
                 items[i.id] = (if (sec != null) i.copy(sectionId = sec) else i.copy(sectionId = null, projectId = c.arg("project_id")!!)) to ++rev
+            }
+            "item_reorder" -> {
+                val list = c.args["items"] as kotlinx.serialization.json.JsonArray
+                for (e in list) {
+                    val o = e as kotlinx.serialization.json.JsonObject
+                    val i = live(o["id"]!!.jsonPrimitive.content) ?: return "Item not found"
+                    items[i.id] = i.copy(childOrder = o["child_order"]!!.jsonPrimitive.content.toInt()) to ++rev
+                }
             }
             "item_update" -> {
                 if (c.args.keys != setOf("id", "description")) return "Only descriptions may be updated"

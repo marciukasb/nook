@@ -1,6 +1,17 @@
 package lt.nook.app.ui
 
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.background
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.zIndex
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
@@ -222,7 +233,8 @@ fun NookApp(
                     onTick = { onTick(it) },
                     onReopen = { i -> scope.launch { engine.reopen(i.id, sync = false); sync() } },
                     onOpen = { detail = it.id }, onLongPress = { moving = it }, filters = filters)
-                else ListContent(engine, tab, filters, onTick = { onTick(it) }, onLongPress = { moving = it })
+                else ListContent(engine, tab, filters, onTick = { onTick(it) }, onLongPress = { moving = it },
+                    onReorder = { i, after -> scope.launch { engine.reorder(i.id, after, sync = false); sync() } })
             }
         }
     }
@@ -272,17 +284,59 @@ private fun StatusLine(status: Status, pending: Int, onSettings: () -> Unit) {
 @OptIn(ExperimentalFoundationApi::class)
 private fun Modifier.combinedClickableCompat(onClick: () -> Unit) = this.combinedClickable(onClick = onClick)
 
+/** A drag in progress (Tasks): which top-level item, its group, the group's live order of top-level ids, and how far
+ *  the finger is from where the item is laid out now. */
+private data class Drag(val id: String, val group: String?, val order: List<String>, val offset: Float, val swapped: Boolean = false)
+
+/** The rows of a group in top-level units: an item with its sub-items right after it. */
+private fun units(g: Group): List<List<lt.nook.app.core.Row>> {
+    val out = mutableListOf<MutableList<lt.nook.app.core.Row>>()
+    g.rows.forEach { r -> if (r.depth == 0 || out.isEmpty()) out.add(mutableListOf(r)) else out.last().add(r) }
+    return out
+}
+
 @Composable
-private fun ListContent(engine: SyncEngine, kind: Kind, filters: Filters, onTick: (ItemV) -> Unit, onLongPress: (ItemV) -> Unit) {
+private fun ListContent(engine: SyncEngine, kind: Kind, filters: Filters, onTick: (ItemV) -> Unit, onLongPress: (ItemV) -> Unit,
+                        onReorder: (ItemV, String?) -> Unit = { _, _ -> }) {
     val items by remember(kind) { engine.items(kind) }.collectAsState(initial = null)
     val sections by remember(kind) { engine.sections(kind) }.collectAsState(initial = emptyList())
     val who = rememberWho(engine, kind, filters)
     val list = items ?: return
     val filtered = if (kind == Kind.TASKS) forPerson(list, who.name) else list
     val groups: List<Group> = remember(filtered, sections) { group(filtered, sections) }
+    val listState = rememberLazyListState()
+    var drag by remember { mutableStateOf<Drag?>(null) }
+    val haptics = LocalHapticFeedback.current
+    val fallback = with(LocalDensity.current) { 56.dp.toPx() }
+    val canDrag = kind == Kind.TASKS                 // hold and drag: Tasks only for now (owner, 2026-12-03)
+
+    // How tall a unit is on screen now (its rows that are laid out; a row out of view counts as one normal row).
+    fun height(unit: List<lt.nook.app.core.Row>): Float = unit.sumOf { r ->
+        (listState.layoutInfo.visibleItemsInfo.firstOrNull { it.key == r.item.id }?.size?.toFloat() ?: fallback).toDouble()
+    }.toFloat()
+
+    // Follows the finger by dy: past half of the neighbour above/below, the dragged item swaps places with it.
+    fun moveBy(cur: Drag, dy: Float, base: List<List<lt.nook.app.core.Row>>) {
+        var off = cur.offset + dy
+        var order = cur.order
+        var swapped = cur.swapped
+        val byId = base.associateBy { x -> x.first().item.id }
+        while (true) {
+            val at = order.indexOf(cur.id)
+            val next = order.getOrNull(at + 1)?.let(byId::get)
+            val prev = order.getOrNull(at - 1)?.let(byId::get)
+            if (off > 0 && next != null && off > height(next) / 2) {
+                off -= height(next); order = order.toMutableList().apply { removeAt(at); add(at + 1, cur.id) }; swapped = true
+            } else if (off < 0 && prev != null && -off > height(prev) / 2) {
+                off += height(prev); order = order.toMutableList().apply { removeAt(at); add(at - 1, cur.id) }; swapped = true
+            } else break
+        }
+        drag = cur.copy(order = order, offset = off, swapped = swapped)
+    }
+
     Column(Modifier.fillMaxSize()) {
         if (kind == Kind.TASKS) PersonChips(who)
-        LazyColumn(Modifier.weight(1f).fillMaxWidth(), contentPadding = PaddingValues(bottom = 96.dp)) {
+        LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = listState, contentPadding = PaddingValues(bottom = 96.dp)) {
             if (groups.isEmpty()) item(key = "none") {
                 Text("Nothing here — tap + to add", Modifier.padding(24.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
@@ -290,11 +344,52 @@ private fun ListContent(engine: SyncEngine, kind: Kind, filters: Filters, onTick
                 if (g.title.isNotEmpty()) item(key = "h_" + (g.sectionId ?: "other")) {
                     SectionTitle(g.title)
                 }
-                items(g.rows, key = { it.item.id }) { row ->
-                    val i = row.item
-                    ItemLine(i, row.depth, "Tick ${i.content}",
-                        lines = if (kind == Kind.TASKS) listOf(listOfNotNull(i.assignee ?: "Anyone", dueText(i.due)).joinToString(" · ")) else emptyList(),
-                        onTick = onTick, onOpen = onTick, onLongPress = onLongPress)
+                val base = units(g)
+                val baseIds = base.map { u -> u.first().item.id }
+                val d = drag?.takeIf { it.group == g.sectionId }
+                val shown = if (d == null) base else d.order.mapNotNull { id -> base.firstOrNull { x -> x.first().item.id == id } }
+                shown.forEach { u: List<lt.nook.app.core.Row> ->
+                    val dragging = d?.id == u.first().item.id
+                    items(u, key = { r: lt.nook.app.core.Row -> r.item.id }) { row: lt.nook.app.core.Row ->
+                        val i = row.item
+                        // The row's own long-press starts the drag; this watcher (Initial pass: before the row and the list)
+                        // then follows the finger and takes the release, so a hold never becomes a tap (= a tick).
+                        val handle = if (canDrag && row.depth == 0) Modifier.pointerInput(i.id, g) {
+                            awaitEachGesture {
+                                awaitFirstDown(requireUnconsumed = false)
+                                var last: Float? = null
+                                while (true) {
+                                    val c = awaitPointerEvent(PointerEventPass.Initial).changes.firstOrNull() ?: break
+                                    val cur = drag?.takeIf { it.id == i.id }
+                                    if (cur != null) {
+                                        last?.let { moveBy(cur, c.position.y - it, base) }
+                                        last = c.position.y
+                                        c.consume()
+                                    }
+                                    if (!c.pressed) {
+                                        drag?.takeIf { it.id == i.id }?.let { end ->
+                                            drag = null
+                                            val at = end.order.indexOf(end.id)
+                                            if (!end.swapped) onLongPress(i)          // held without moving: the move sheet
+                                            else if (end.order != baseIds) onReorder(i, end.order.getOrNull(at - 1))
+                                        }
+                                        break
+                                    }
+                                }
+                            }
+                        } else Modifier
+                        val startDrag: (ItemV) -> Unit = {
+                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                            drag = Drag(i.id, g.sectionId, baseIds, 0f)
+                        }
+                        val lift = if (dragging) Modifier.zIndex(1f).graphicsLayer { translationY = d?.offset ?: 0f; shadowElevation = 12f }
+                            .background(MaterialTheme.colorScheme.surfaceContainerHigh) else Modifier
+                        Box(lift.then(handle)) {
+                            ItemLine(i, row.depth, "Tick ${i.content}",
+                                lines = if (kind == Kind.TASKS) listOf(listOfNotNull(i.assignee ?: "Anyone", dueText(i.due)).joinToString(" · ")) else emptyList(),
+                                onTick = onTick, onOpen = onTick, onLongPress = if (canDrag && row.depth == 0) startDrag else onLongPress)
+                        }
+                    }
                 }
             }
         }
