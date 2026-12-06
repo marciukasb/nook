@@ -105,15 +105,15 @@ class ListsUiTest {
         rule.onNodeWithTag("addField").assertExists()   // sheet stays open for the next item
     }
 
-    @Test fun newItem_requiresCategoryChip() {
-        fake.section(fake.groceries, "Dairy")
+    @Test fun newItem_add_goesToOther_chipStillChooses() {
+        val dairy = fake.section(fake.groceries, "Dairy")
         start()
         openAdd(); type("Kefyras")
-        rule.onNodeWithText("Add").performClick()
-        waitText("Pick a category")
-        assertTrue(fake.open(fake.groceries).isEmpty())
-        rule.onNodeWithText("Dairy").performClick()
-        waitFor { fake.open(fake.groceries).any { it.content == "Kefyras" } }
+        rule.onNodeWithText("Add").performClick()                       // no question: straight to Other
+        waitFor { fake.open(fake.groceries).any { it.content == "Kefyras" && it.sectionId == null } }
+        type("Jogurtas")
+        rule.onNodeWithText("Dairy").performClick()                     // a chip still picks the category
+        waitFor { fake.open(fake.groceries).any { it.content == "Jogurtas" && it.sectionId == dairy } }
     }
 
     @Test fun newCategory_createsSectionAndAdds() {

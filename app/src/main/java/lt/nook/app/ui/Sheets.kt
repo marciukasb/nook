@@ -4,6 +4,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -45,6 +47,7 @@ import lt.nook.app.core.ItemV
 import lt.nook.app.core.Known
 import lt.nook.app.core.OTHER
 import lt.nook.app.core.nameKey
+import lt.nook.app.core.guessSection
 import lt.nook.app.data.CategoryMemory
 import lt.nook.app.data.Kind
 import lt.nook.app.sync.SyncEngine
@@ -60,7 +63,6 @@ fun AddSheet(engine: SyncEngine, memory: CategoryMemory, kind: Kind, scope: Coro
              initialAssignee: String? = null, onUnsaved: (Boolean) -> Unit = {}, onDismiss: () -> Unit) {
     var text by rememberSaveable { mutableStateOf("") }
     var hint by remember { mutableStateOf<String?>(null) }
-    var pick by remember { mutableStateOf(false) }
     var newCat by remember { mutableStateOf(false) }
     var newCatName by remember { mutableStateOf("") }
     var assignee by rememberSaveable { mutableStateOf(initialAssignee) }
@@ -81,7 +83,7 @@ fun AddSheet(engine: SyncEngine, memory: CategoryMemory, kind: Kind, scope: Coro
     LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
     LaunchedEffect(kind) { if (engine.projectId(kind) == null) hint = notLoaded() }
 
-    fun reset() { text = ""; hint = null; pick = false; newCat = false; newCatName = "" }
+    fun reset() { text = ""; hint = null; newCat = false; newCatName = "" }
 
     fun duplicate(name: String): ItemV? = if (lists) items.firstOrNull { nameKey(it.content) == nameKey(name) } else null
 
@@ -104,8 +106,9 @@ fun AddSheet(engine: SyncEngine, memory: CategoryMemory, kind: Kind, scope: Coro
         when {
             sec != null -> addTo(known?.name ?: name, sec.id)
             known != null && known.sectionName == null -> addTo(known.name, null)
-            sections.isEmpty() -> addTo(name, null)
-            else -> { text = known?.name ?: name; pick = true; hint = null }
+            // Add without a category (owner, 2026-12-06): the one category named like it, else Other. No question asked;
+            // the chips below are there to choose one yourself.
+            else -> addTo(known?.name ?: name, guessSection(name, sections)?.id)
         }
     }
 
@@ -120,10 +123,12 @@ fun AddSheet(engine: SyncEngine, memory: CategoryMemory, kind: Kind, scope: Coro
         dismissButton = { TextButton({ asking = false; onDismiss() }) { Text("Discard") } },
     )
     ModalBottomSheet(onDismissRequest = { if (writing) asking = true else onDismiss() }, sheetState = sheet) {
-        Column(Modifier.padding(horizontal = 16.dp).padding(bottom = 24.dp).imePadding(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        // Scrolls when it doesn't fit (many categories + keyboard): the button keeps its size instead of being squeezed.
+        Column(Modifier.imePadding().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("Add to ${kind.title}", style = MaterialTheme.typography.titleMedium)
             OutlinedTextField(
-                text, { text = it; hint = null; pick = false },
+                text, { text = it; hint = null },
                 Modifier.fillMaxWidth().focusRequester(focus).testTag("addField"),
                 singleLine = true, placeholder = { Text(if (lists) "Item" else if (achievement) "Achievement" else "Task") },
                 keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences, imeAction = ImeAction.Done),
@@ -131,7 +136,7 @@ fun AddSheet(engine: SyncEngine, memory: CategoryMemory, kind: Kind, scope: Coro
             )
             hint?.let { Text(it, color = MaterialTheme.colorScheme.error) }
 
-            suggestions.filter { nameKey(it.name) != nameKey(text) || !pick }.forEach { k ->
+            suggestions.forEach { k ->
                 val label = if (lists && k.section != null) "${k.name} · ${k.section}" else k.name
                 Text(label, Modifier.fillMaxWidth().clickable {
                     if (lists) place(k.name) else { text = k.name }
@@ -140,7 +145,6 @@ fun AddSheet(engine: SyncEngine, memory: CategoryMemory, kind: Kind, scope: Coro
             if (suggestions.isNotEmpty()) HorizontalDivider()
 
             if (lists && text.isNotBlank()) {
-                if (pick) Text("Pick a category", style = MaterialTheme.typography.labelLarge)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     sections.forEach { s ->
                         AssistChip({ duplicate(text)?.let { hint = "${it.content} is already on the list" } ?: addTo(text.trim(), s.id) },
@@ -179,7 +183,8 @@ fun AddSheet(engine: SyncEngine, memory: CategoryMemory, kind: Kind, scope: Coro
                 keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences))
             long?.let { Text(it, color = MaterialTheme.colorScheme.error) }
 
-            Button(onClick = { submit() }, enabled = text.isNotBlank() && long == null, modifier = Modifier.fillMaxWidth()) { Text("Add") }
+            Button(onClick = { submit() }, enabled = text.isNotBlank() && long == null,
+                modifier = Modifier.fillMaxWidth().testTag("addButton")) { Text("Add") }
         }
     }
 }
