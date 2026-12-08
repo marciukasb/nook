@@ -89,4 +89,19 @@ class ReorderUiTest {
         waitFor { shown("Move Plumber to") }
         assertEquals(listOf("Plumber"), order())          // still open: a hold never ticks
     }
+
+    /** 2026-12-08: the lifted row followed only about half of the finger's way (measured against itself while moving). */
+    @Test fun theLiftedRowFollowsTheFinger() {
+        start { listOf("Plumber", "Taxes", "Dentist").forEach { fake.item(fake.tasks, it) } }
+        waitFor { shown("Dentist") }
+        val node = rule.onNodeWithText("Plumber")
+        val top0 = node.fetchSemanticsNode().boundsInRoot.top
+        val row = rule.onNodeWithText("Taxes").fetchSemanticsNode().boundsInRoot.top - top0
+        val dy = row * 0.4f                    // less than half a row: no swap, the row should just follow
+        node.performTouchInput { down(center); advanceEventTime(800); repeat(10) { moveBy(Offset(0f, dy / 10)) } }
+        rule.waitForIdle()
+        val moved = rule.onNodeWithText("Plumber").fetchSemanticsNode().boundsInRoot.top - top0
+        rule.onNodeWithText("Plumber").performTouchInput { up() }
+        assertEquals(dy, moved, 2f)
+    }
 }

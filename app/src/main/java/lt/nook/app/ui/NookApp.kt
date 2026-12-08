@@ -286,7 +286,8 @@ private fun Modifier.combinedClickableCompat(onClick: () -> Unit) = this.combine
 
 /** A drag in progress (Tasks): which top-level item, its group, the group's live order of top-level ids, and how far
  *  the finger is from where the item is laid out now. */
-private data class Drag(val id: String, val group: String?, val order: List<String>, val offset: Float, val swapped: Boolean = false)
+private data class Drag(val id: String, val group: String?, val order: List<String>, val offset: Float, val swapped: Boolean = false,
+                        val item: ItemV? = null, val base: List<List<lt.nook.app.core.Row>> = emptyList())
 
 /** The rows of a group in top-level units: an item with its sub-items right after it. */
 private fun units(g: Group): List<List<lt.nook.app.core.Row>> {
@@ -336,7 +337,34 @@ private fun ListContent(engine: SyncEngine, kind: Kind, filters: Filters, onTick
 
     Column(Modifier.fillMaxSize()) {
         if (kind == Kind.TASKS) PersonChips(who)
-        LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = listState, contentPadding = PaddingValues(bottom = 96.dp)) {
+        // The row's own long-press starts the drag; this watcher on the list (which doesn't move, unlike the lifted row:
+        // measured against the row, it followed only about half of the finger's way) follows the finger on the Initial
+        // pass, before the rows and the scrolling, and takes the release, so a hold never becomes a tap (= a tick).
+        val dragWatch = if (!canDrag) Modifier else Modifier.pointerInput(Unit) {
+            awaitEachGesture {
+                var last = awaitFirstDown(requireUnconsumed = false).position.y   // every event's place: none is lost
+                while (true) {
+                    val c = awaitPointerEvent(PointerEventPass.Initial).changes.firstOrNull() ?: break
+                    val cur = drag
+                    if (cur != null) {
+                        moveBy(cur, c.position.y - last, cur.base)
+                        c.consume()
+                    }
+                    last = c.position.y
+                    if (!c.pressed) {
+                        drag?.let { end ->
+                            drag = null
+                            val item = end.item ?: return@let
+                            val at = end.order.indexOf(end.id)
+                            if (!end.swapped) onLongPress(item)                // held without moving: the move sheet
+                            else if (end.order != end.base.map { u -> u.first().item.id }) onReorder(item, end.order.getOrNull(at - 1))
+                        }
+                        break
+                    }
+                }
+            }
+        }
+        LazyColumn(Modifier.weight(1f).fillMaxWidth().then(dragWatch), state = listState, contentPadding = PaddingValues(bottom = 96.dp)) {
             if (groups.isEmpty()) item(key = "none") {
                 Text("Nothing here — tap + to add", Modifier.padding(24.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
@@ -352,39 +380,13 @@ private fun ListContent(engine: SyncEngine, kind: Kind, filters: Filters, onTick
                     val dragging = d?.id == u.first().item.id
                     items(u, key = { r: lt.nook.app.core.Row -> r.item.id }) { row: lt.nook.app.core.Row ->
                         val i = row.item
-                        // The row's own long-press starts the drag; this watcher (Initial pass: before the row and the list)
-                        // then follows the finger and takes the release, so a hold never becomes a tap (= a tick).
-                        val handle = if (canDrag && row.depth == 0) Modifier.pointerInput(i.id, g) {
-                            awaitEachGesture {
-                                awaitFirstDown(requireUnconsumed = false)
-                                var last: Float? = null
-                                while (true) {
-                                    val c = awaitPointerEvent(PointerEventPass.Initial).changes.firstOrNull() ?: break
-                                    val cur = drag?.takeIf { it.id == i.id }
-                                    if (cur != null) {
-                                        last?.let { moveBy(cur, c.position.y - it, base) }
-                                        last = c.position.y
-                                        c.consume()
-                                    }
-                                    if (!c.pressed) {
-                                        drag?.takeIf { it.id == i.id }?.let { end ->
-                                            drag = null
-                                            val at = end.order.indexOf(end.id)
-                                            if (!end.swapped) onLongPress(i)          // held without moving: the move sheet
-                                            else if (end.order != baseIds) onReorder(i, end.order.getOrNull(at - 1))
-                                        }
-                                        break
-                                    }
-                                }
-                            }
-                        } else Modifier
                         val startDrag: (ItemV) -> Unit = {
                             haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                            drag = Drag(i.id, g.sectionId, baseIds, 0f)
+                            drag = Drag(i.id, g.sectionId, baseIds, 0f, item = i, base = base)
                         }
                         val lift = if (dragging) Modifier.zIndex(1f).graphicsLayer { translationY = d?.offset ?: 0f; shadowElevation = 12f }
                             .background(MaterialTheme.colorScheme.surfaceContainerHigh) else Modifier
-                        Box(lift.then(handle)) {
+                        Box(lift) {
                             ItemLine(i, row.depth, "Tick ${i.content}",
                                 lines = if (kind == Kind.TASKS) listOf(listOfNotNull(i.assignee ?: "Anyone", dueText(i.due)).joinToString(" · ")) else emptyList(),
                                 onTick = onTick, onOpen = onTick, onLongPress = if (canDrag && row.depth == 0) startDrag else onLongPress)
