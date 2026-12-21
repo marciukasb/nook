@@ -189,13 +189,26 @@ fun AddSheet(engine: SyncEngine, memory: CategoryMemory, kind: Kind, scope: Coro
     }
 }
 
-/** Long-press sheet: move an item to another category/shop (and teach the memory). */
+/** Long-press sheet: who a task or achievement is for, and moving an item to another category/shop (teaches the memory). */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun MoveSheet(engine: SyncEngine, kind: Kind, item: ItemV, scope: CoroutineScope, onDismiss: () -> Unit) {
     val sections by remember(kind) { engine.moveTargets(kind) }.collectAsState(initial = emptyList())
+    val people by remember(kind) { engine.people(kind) }.collectAsState(initial = emptyList())
     ModalBottomSheet(onDismissRequest = onDismiss) {
         Column(Modifier.padding(16.dp).padding(bottom = 16.dp)) {
+            if (kind == Kind.TASKS || kind == Kind.ACHIEVEMENTS) {
+                Text("Who is it for?", style = MaterialTheme.typography.titleMedium)
+                FlowRow(Modifier.padding(bottom = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    (listOf<Pair<String?, String>>(null to "Anyone") + people.map { it.id to it.name }).forEach { (uid, name) ->
+                        val current = if (uid == null) item.assignee == null else item.assignee == name
+                        FilterChip(current, {
+                            onDismiss()
+                            if (!current) scope.launch { engine.assign(item.id, uid, sync = false); engine.flush(force = true) }
+                        }, { Text(name) }, Modifier.testTag("for_$name"))
+                    }
+                }
+            }
             Text("Move ${item.content} to", style = MaterialTheme.typography.titleMedium)
             if (sections.isEmpty()) Text("This list has no categories yet.", Modifier.padding(vertical = 12.dp))
             (sections.map { it.name to it.id } + (OTHER to null)).forEach { (name, id) ->

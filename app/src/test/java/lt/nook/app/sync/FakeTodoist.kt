@@ -143,9 +143,16 @@ class FakeTodoist : Transport {
                 }
             }
             "item_update" -> {
-                if (c.args.keys != setOf("id", "description")) return "Only descriptions may be updated"
+                if (c.args.keys != setOf("id", "description") && c.args.keys != setOf("id", "responsible_uid"))
+                    return "Only descriptions and people may be updated"
                 val i = live(c.arg("id")) ?: return "Item not found"
                 refuseUpdate?.let { return it }
+                c.args["responsible_uid"]?.let { r ->
+                    val uid = r.jsonPrimitive.takeIf { it.isString }?.content            // null = nobody
+                    if (uid != null && people.none { it.id == uid }) return "User not found"
+                    items[i.id] = i.copy(responsibleUid = uid) to ++rev
+                    return null
+                }
                 items[i.id] = i.copy(description = c.arg("description")!!) to ++rev
             }
             else -> return "Unknown command"

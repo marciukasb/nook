@@ -250,4 +250,58 @@ class SyncEngineTest {
         assertEquals(listOf("Eggs", "Milk"), e.items(Kind.GROCERIES).first().sortedBy { it.order }.map { it.content })
         assertEquals(milk, e.items(Kind.GROCERIES).first().sortedBy { it.order }.last().id)
     }
+
+    // ---- who it's for (owner, 2026-12-21) ----
+
+    @Test fun assign_changesThePerson_andBackToAnyone() = runTest {
+        val id = fake.item(fake.tasks, "Plumber", responsible = fake.me, description = "Call first")
+        val e = engine(); e.flush()
+        e.assign(id, fake.partner)
+        assertEquals("Sam", e.items(Kind.TASKS).first().single().assignee)
+        assertEquals(fake.partner, fake.get(id)!!.responsibleUid)
+        e.assign(id, null)
+        assertNull(e.items(Kind.TASKS).first().single().assignee)
+        assertNull(fake.get(id)!!.responsibleUid)
+        assertEquals("Call first", fake.get(id)!!.description)
+    }
+
+    @Test fun assign_offline_showsAtOnce_andIsSentLater() = runTest {
+        val e = engine(); e.flush()
+        fake.failNext(SyncError.Offline())
+        val temp = e.add(Kind.TASKS, "Plumber", null, fake.me)!!
+        fake.failNext(SyncError.Offline())
+        e.assign(temp, fake.partner)                    // the task itself isn't in Todoist yet
+        assertEquals("Sam", e.items(Kind.TASKS).first().single().assignee)
+        e.flush(force = true)
+        assertEquals(fake.partner, fake.open(fake.tasks).single().responsibleUid)
+        assertEquals("Sam", e.items(Kind.TASKS).first().single().assignee)
+        assertEquals(0, e.state.value.pending)
+    }
+
+    @Test fun assign_toTheSamePerson_sendsNothing() = runTest {
+        val id = fake.item(fake.tasks, "Plumber", responsible = fake.me)
+        val e = engine(); e.flush()
+        e.assign(id, fake.me)
+        assertTrue(fake.received.flatten().isEmpty())
+    }
+
+    @Test fun assign_waiting_doesNotHideADescriptionWrittenElsewhere() = runTest {
+        val id = fake.item(fake.tasks, "Plumber", description = "old")
+        val e = engine(); e.flush()
+        fake.failNext(SyncError.Offline())
+        e.assign(id, fake.partner)
+        fake.describeElsewhere(id, "new")
+        e.flush(force = true)
+        val i = e.items(Kind.TASKS).first().single()
+        assertEquals(listOf("Sam", "new"), listOf(i.assignee, i.description))
+    }
+
+    @Test fun assign_refused_saysSo_andShowsTheTruth() = runTest {
+        val id = fake.item(fake.tasks, "Plumber", responsible = fake.me)
+        val e = engine(); e.flush()
+        fake.refuseUpdate = "Nope"
+        e.assign(id, fake.partner)
+        assertEquals("Couldn't change who Plumber is for", e.state.value.message)
+        assertEquals("Alex", e.items(Kind.TASKS).first().single().assignee)
+    }
 }

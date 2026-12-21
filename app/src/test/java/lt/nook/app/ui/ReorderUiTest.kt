@@ -3,7 +3,10 @@ package lt.nook.app.ui
 import android.content.Context
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.longClick
@@ -80,6 +83,7 @@ class ReorderUiTest {
         waitFor { shown("Milk") }
         rule.onNodeWithText("Milk").performTouchInput { longClick() }
         waitFor { shown("Move Milk to") }
+        rule.onNodeWithTag("for_Anyone").assertDoesNotExist()          // groceries aren't anyone's
     }
 
     @Test fun holdWithoutMoving_stillOpensTheMoveSheet() {
@@ -88,6 +92,20 @@ class ReorderUiTest {
         rule.onNodeWithText("Plumber").performTouchInput { longClick() }
         waitFor { shown("Move Plumber to") }
         assertEquals(listOf("Plumber"), order())          // still open: a hold never ticks
+    }
+
+    /** Owner, 2026-12-21: a task can be given to someone else after it was made. */
+    @Test fun holdSheet_changesWhoItIsFor() {
+        lateinit var id: String
+        start { id = fake.item(fake.tasks, "Plumber", responsible = fake.me) }
+        waitFor { shown("Plumber") }
+        rule.onNodeWithText("Plumber").performTouchInput { longClick() }
+        waitFor { rule.onAllNodesWithTag("for_Sam").fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithTag("for_Alex").assertIsSelected()
+        rule.onNodeWithTag("for_Sam").performClick()
+        waitFor { fake.get(id)!!.responsibleUid == fake.partner }
+        waitFor { rule.onAllNodesWithTag("for_Sam").fetchSemanticsNodes().isEmpty() }       // the sheet closed
+        waitFor { rule.onAllNodesWithText("Sam", substring = true).fetchSemanticsNodes().size >= 2 }   // chip + row
     }
 
     /** 2026-12-08: the lifted row followed only about half of the finger's way (measured against itself while moving). */

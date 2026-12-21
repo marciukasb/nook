@@ -123,7 +123,11 @@ fun addItem(content: String, projectId: String, sectionId: String?, responsibleU
 fun closeItem(id: String) = Command("item_close", newId(), null, buildJsonObject { put("id", id) })
 fun uncompleteItem(id: String) = Command("item_uncomplete", newId(), null, buildJsonObject { put("id", id) })
 
-/** The only edit Nook makes to an item: its description. */
+/** The two edits Nook makes to an item: its description, and who it's for ([uid] null = nobody in particular). */
+fun updateResponsible(id: String, uid: String?) = Command("item_update", newId(), null, buildJsonObject {
+    put("id", id); put("responsible_uid", uid)
+})
+
 fun updateDescription(id: String, text: String) = Command("item_update", newId(), null, buildJsonObject { put("id", id); put("description", text) })
 
 /**

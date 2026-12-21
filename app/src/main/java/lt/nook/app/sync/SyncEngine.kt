@@ -267,6 +267,19 @@ class SyncEngine(
         after(sync)
     }
 
+    /** Changes who an item is for: a Todoist user id, or null = anyone. */
+    suspend fun assign(id0: String, uid: String?, sync: Boolean = true) {
+        val changed = stateLock.withLock {
+            db.withTransaction {
+                val item = dao.item(resolve(id0))?.takeIf { it.responsibleUid != uid } ?: return@withTransaction false
+                dao.upsertItems(listOf(item.copy(responsibleUid = uid)))
+                queue(updateResponsible(item.id, uid), item.id, item.content)
+                true
+            }
+        }
+        if (changed) after(sync)
+    }
+
     /** Hold and drag: puts the item right after [afterId0] (null = first) among its siblings (same parent and section),
      *  here at once and in Todoist with one item_reorder of all of them. */
     suspend fun reorder(id0: String, afterId0: String?, sync: Boolean = true) {
@@ -523,6 +536,7 @@ class SyncEngine(
                 r.message.contains("item not found", ignoreCase = true) -> "$name was already removed"
                 c.type == "item_move" -> "Couldn't move $name"
                 c.type == "item_reorder" -> "Couldn't reorder $name"
+                "responsible_uid" in c.args -> "Couldn't change who $name is for"
                 else -> "Couldn't save the description of $name"
             }
             else -> "$name was already removed"
@@ -649,7 +663,7 @@ class SyncEngine(
         val sectionNames = ours.flatMap { dao.sectionsOf(it) }.associate { it.id to it.name }
         val kinds = Kind.entries.associateBy(::nameOf)
         val projectName = dao.projects().associate { it.id to it.name }
-        val queued = dao.allPending().groupBy({ it.targetId }, { decodeCommand(it.json).type })
+        val queued = dao.allPending().groupBy({ it.targetId }, { p -> decodeCommand(p.json).let { if ("responsible_uid" in it.args && it.type == "item_update") "assign" else it.type } })
         resp.items.forEach { i ->
             if (i.id in protected) {
                 // Unsent changes stay, but a text written elsewhere is taken over unless ours is waiting too.
